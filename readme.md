@@ -20,7 +20,7 @@ Select a white piece, then choose a highlighted square. In a duel, try moving th
 | --- | --- |
 | Move | Click or tap a piece, then its destination. Select it again to cancel. |
 | Play by keyboard | Focus the board, use the arrow keys, then press **Enter** or **Space** to select and move. |
-| Look around | Right-drag with a mouse or swipe on a touchscreen. Choose **Table**, **Side** or **Overhead** to reset the view. |
+| Look around | Right-drag with a mouse or swipe on a touchscreen. Choose **Table**, **Side** or **Overhead** to reset the view. From overhead, the models fade into upright chess symbols. |
 | Review a game | **Moves** shows the move record. **Undo** takes back a turn in a duel or practice game. |
 | Pause | Click **Dreadmate** or press **Esc**. If a piece is selected, the first press clears it. |
 

@@ -298,7 +298,7 @@ function chooseSquare(index) {
 }
 
 function clickedSquare(event, index) {
-  if (!project || event.detail === 0) return index;
+  if (!project || boardView?.overhead || event.detail === 0) return index;
   if (selected !== null && legal.some(move => move.from === selected && move.to === index)) return index;
   const rect = stage.getBoundingClientRect();
   const pointerX = event.clientX - rect.left;

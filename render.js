@@ -164,6 +164,7 @@ const DreadRender = (() => {
     varying float vFinish;
     uniform float uMood;
     uniform bool uInk;
+    uniform float uFade;
     uniform vec3 uLighting;
     uniform float uGrain;
     uniform float uDither;
@@ -172,6 +173,13 @@ const DreadRender = (() => {
     uniform vec3 uHaze;
     uniform mediump float uTime;
     void main() {
+      vec2 grid = mod(floor(gl_FragCoord.xy), 4.0);
+      vec2 lo = mod(grid, 2.0);
+      vec2 hi = floor(grid / 2.0);
+      float dither = (mod(lo.x + lo.y, 2.0) * 2.0 + lo.y) * 4.0
+                   + mod(hi.x + hi.y, 2.0) * 2.0 + hi.y;
+      // Dissolve the fill and all outline passes at the same screen pixels.
+      if (dither + .5 < uFade * 16.0) discard;
       if (uInk) {
         gl_FragColor = vec4(.041, .029, .021, 1.0);
         return;
@@ -225,11 +233,6 @@ const DreadRender = (() => {
         float patina = fract((dust.x + dust.y) * (dust.x * dust.y + 1.0) * 41.51);
         color += uHaze * halo * (1.0 + .28 * (patina - .5) * uGrain);
       }
-      vec2 grid = mod(floor(gl_FragCoord.xy), 4.0);
-      vec2 lo = mod(grid, 2.0);
-      vec2 hi = floor(grid / 2.0);
-      float dither = (mod(lo.x + lo.y, 2.0) * 2.0 + lo.y) * 4.0
-                   + mod(hi.x + hi.y, 2.0) * 2.0 + hi.y;
       float grain = chamber ? .77 : 1.0;
       vec3 quantized = floor(color * 19.0 + grain * (dither / 13.0 + sin(uTime * 1.3) * .17)) / 19.0;
       gl_FragColor = vec4(mix(color, quantized, uDither), 1.0);
@@ -258,7 +261,7 @@ const DreadRender = (() => {
     gl.useProgram(program);
     gl.enable(gl.DEPTH_TEST);
     const uniforms = Object.fromEntries(['Camera', 'Pose', 'Offset', 'Resolution', 'OutlineShift', 'Nod', 'Warp', 'Ink', 'Mood', 'Light', 'Time',
-      'Halo', 'Haze', 'Lighting', 'Grain', 'Dither']
+      'Halo', 'Haze', 'Lighting', 'Grain', 'Dither', 'Fade']
       .map(name => [name, gl.getUniformLocation(program, 'u' + name)]));
     const attributes = [['Position', 3, 0], ['Normal', 3, 3], ['Color', 3, 6], ['Finish', 1, 9]]
       .map(([name, size, offset]) => [gl.getAttribLocation(program, 'a' + name), size, offset]);
@@ -298,7 +301,9 @@ const DreadRender = (() => {
           },
         };
       },
-      drawPieces(figures, moving = []) {
+      drawPieces(figures, moving = [], fade = 0) {
+        if (fade === 1) return;
+        gl.uniform1f(uniforms.Fade, fade);
         function paint(outline, ink) {
           figures.draw({ outline, ink });
           for (const { mesh, offset } of moving) mesh.draw({ offset, outline, ink });
@@ -318,6 +323,7 @@ const DreadRender = (() => {
       },
       frame(view, time, haze) {
         const { width, height } = canvas;
+        gl.uniform1f(uniforms.Fade, 0);
         gl.viewport(0, 0, width, height);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(uniforms.Camera, false, view.matrix);
@@ -444,6 +450,83 @@ const DreadRender = (() => {
 
   const world = index => [index % 8 - 3.5, 0, 3.5 - (index >> 3)];
 
+  // Cut each silhouette and its engraved details once at sprite resolution.
+  function overheadIcons() {
+    const shapes = {
+      P: ['M6 20V18Q9 15 9.5 12A4.5 4.5 0 1 1 14.5 12Q15 15 18 18V20Z',
+        'M9 12H15M7 17.5H17'],
+      R: ['M4 4H7.5V7H10V4H14V7H16.5V4H20V9L17 11V16L19 18V21H5V18L7 16V11L4 9Z',
+        'M6 10H18M7 16H17M5 18.5H19'],
+      N: ['M5 21V18Q11 14 11 10L6 13L3 11L4 8L8 5L8 2L12 4L15 3L18 6L20 11L19 17L20 21Z',
+        'M8 7L9 6.5M4 10H5M12 4Q17 8 16 16M6 17.5H19'],
+      B: ['M4 21L5 18L9 16V14Q3 10 11 5A1.8 1.8 0 1 1 13 5Q21 10 15 14V16L19 18L20 21Z',
+        'M15.5 6.5L12 10.5M8 14H16M8 16H16M5 18.5H19'],
+      Q: ['M6 21V18L7 16L3 6L9 11L12 3L15 11L21 6L17 16L18 18V21Z',
+        'M6 14H18M7 16H17M6 18.5H18'],
+      K: ['M5 21V18L7 16L4 10L6 8L10.5 9V6H8V3.5H10.5V1.5H13.5V3.5H16V6H13.5V9L18 8L20 10L17 16L19 18V21Z',
+        'M12 9V13M6 14H18M7 16H17M5 18.5H19'],
+    };
+    const icons = {};
+    for (const code of Object.keys(pieces)) {
+      const white = Chess.color(code) === 'w';
+      const [body, engraving] = shapes[code.toUpperCase()].map(path => new Path2D(path));
+      const icon = document.createElement('canvas');
+      icon.width = icon.height = 32;
+      const ctx = icon.getContext('2d');
+      ctx.scale(32 / 24, 32 / 24);
+      ctx.lineJoin = ctx.lineCap = 'round';
+      ctx.strokeStyle = '#100c0a';
+      ctx.lineWidth = 3;
+      ctx.stroke(body);
+      if (!white) {
+        ctx.strokeStyle = '#e2cba5';
+        ctx.lineWidth = 1.7;
+        ctx.stroke(body);
+      }
+      const patina = ctx.createLinearGradient(6, 8, 18, 16);
+      patina.addColorStop(0, white ? '#fff5d9' : '#373132');
+      patina.addColorStop(1, white ? '#dbc49d' : '#100e10');
+      ctx.fillStyle = patina;
+      ctx.fill(body);
+      ctx.lineWidth = 1.25;
+      ctx.stroke(engraving);
+      icons[code] = icon;
+    }
+    return icons;
+  }
+
+  function overheadLayer(canvas) {
+    const layer = document.createElement('canvas');
+    layer.id = 'overhead-art';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.hidden = true;
+    canvas.after(layer);
+    const ctx = layer.getContext('2d');
+    const icons = overheadIcons();
+    return function draw(project, still, moving, fade) {
+      layer.hidden = !fade;
+      if (!fade) return;
+      const { clientWidth: w, clientHeight: h } = canvas;
+      if (layer.width !== w || layer.height !== h) {
+        layer.width = w;
+        layer.height = h;
+        ctx.imageSmoothingEnabled = false;
+      }
+      ctx.clearRect(0, 0, w, h);
+      ctx.globalAlpha = fade;
+      // Project centers and local tile sizes only. Keep every sprite upright.
+      function stamp({ code, offset: [x, , z], scale = 1 }) {
+        const [u, v] = project([x, 0, z]);
+        const [a, b] = project([x + 1, 0, z]);
+        const tile = Math.hypot((a - u) * w, (b - v) * h) / 100;
+        const size = Math.round(tile * .91 * scale);
+        ctx.drawImage(icons[code], Math.round(u * w / 100 - size / 2), Math.round(v * h / 100 - size / 2), size, size);
+      }
+      still.forEach(stamp);
+      moving.forEach(stamp);
+    };
+  }
+
   function pieceShadow(model, x, z, color, radius = .32) {
     const shadow = Array.from({ length: 12 }, (_, i) => {
       const angle = -i * Math.PI / 6;
@@ -455,6 +538,7 @@ const DreadRender = (() => {
   function boardModel({ board, selected, targets, last, checked }, moving = []) {
     const model = new Model();
     const figures = new Model();
+    const still = [];
     const ring = (a, y) => [
       [-a + .20, y, -a], [a - .20, y, -a], [a, y, -a + .20], [a, y, a - .20],
       [a - .20, y, a], [-a + .20, y, a], [-a, y, a - .20], [-a, y, -a + .20],
@@ -503,9 +587,10 @@ const DreadRender = (() => {
       if (board[index] && !moving.some(piece => piece.to === index)) {
         pieceShadow(model, x, z, rgb);
         figures.append(pieces[board[index]], x, .011, z);
+        still.push({ code: board[index], offset: [x, 0, z] });
       }
     }
-    return { model, figures };
+    return { model, figures, still };
   }
 
   // Chess.play has already committed the position. Temporarily draw only the
@@ -518,7 +603,7 @@ const DreadRender = (() => {
       mesh.upload(model);
       const [x, , z] = world(start);
       const [targetX, , targetZ] = world(end);
-      tracks.push({ mesh, model, x, z, dx: targetX - x, dz: targetZ - z, lift, to: end });
+      tracks.push({ mesh, model, code: before[start], x, z, dx: targetX - x, dz: targetZ - z, lift, to: end });
     }
     const knight = before[from].toUpperCase() === 'N';
     add(from, to, knight ? 1.58 : .19);
@@ -539,7 +624,7 @@ const DreadRender = (() => {
     const shadows = new Model();
     const ease = t => t * t * (3 - 2 * t);
     const { tracks, stagger } = animation;
-    for (const [i, { mesh, model, x, z, dx, dz, lift }] of tracks.entries()) {
+    for (const [i, { mesh, model, code, x, z, dx, dz, lift }] of tracks.entries()) {
       let scale = 1;
       if (lift === 0) {
         // The captured piece contracts into its square ahead of the landing.
@@ -552,7 +637,7 @@ const DreadRender = (() => {
       const px = x + dx * glide;
       const pz = z + dz * glide;
       const height = 4 * lift * t * (1 - t);
-      moving.push({ mesh, offset: [px, .011 + height, pz] });
+      moving.push({ mesh, code, offset: [px, .011 + height, pz], scale });
       const lightSquare = (Math.floor(px + 4) + Math.floor(4 - pz)) % 2;
       pieceShadow(shadows, px, pz, lightSquare ? palette.tileLight : palette.tileDark, .32 * scale / (1 + height * .32));
     }
@@ -933,7 +1018,7 @@ const DreadRender = (() => {
   const presets = {
     table: [0, .49],
     side: [.98, .60],
-    overhead: [.04, 1.26],
+    overhead: [0, 1.26],
   };
 
   function boardView(canvas, stage, onProject) {
@@ -942,6 +1027,7 @@ const DreadRender = (() => {
     if (!engine) return null;
     const board = engine.mesh();
     const figures = engine.mesh();
+    const drawOverhead = overheadLayer(canvas);
     const movingMeshes = [engine.mesh(), engine.mesh(true)];
     const movingShadows = engine.mesh(true);
     const skull = engine.mesh();
@@ -981,11 +1067,16 @@ const DreadRender = (() => {
     let lastFrame = 0;
     let boardState;
     let animation;
+    let still;
+    let overheadMix = 0;
+    let redrawIcons = false;
 
     function uploadBoard() {
       const meshes = boardModel(boardState, animation?.tracks);
       board.upload(meshes.model);
       figures.upload(meshes.figures);
+      still = meshes.still;
+      redrawIcons = true;
     }
 
     function updateCamera() {
@@ -1018,13 +1109,20 @@ const DreadRender = (() => {
         center[2] + Math.cos(yaw) * Math.cos(pitch) * radius];
       const perspective = .036 * (1 - overhead * .86) * (1 - Math.abs(yaw) * .32);
       view = camera(eye, center, span, span / aspect, perspective);
+      redrawIcons = true;
       onProject(view.project);
     }
 
     function frame(now) {
       requestAnimationFrame(frame);
-      const interval = animation ? 16 : 30;
+      const targetMix = targetPitch >= 1.1 ? 1 : 0;
+      const interval = animation || overheadMix !== targetMix ? 16 : 30;
       if (!boardState || document.hidden || now - lastFrame < interval) return;
+      if (overheadMix !== targetMix) {
+        const step = reduced.matches ? 1 : (now - lastFrame) / 250;
+        overheadMix = targetMix ? Math.min(1, overheadMix + step) : Math.max(0, overheadMix - step);
+        redrawIcons = true;
+      }
       lastFrame = now;
       updateCamera();
       const time = reduced.matches ? 0 : now / 1000;
@@ -1041,7 +1139,12 @@ const DreadRender = (() => {
       }
       board.draw();
       const moving = animation ? drawMovingPieces(animation, progress, movingShadows) : [];
-      engine.drawPieces(figures, moving);
+      const fade = overheadMix * overheadMix * (3 - 2 * overheadMix);
+      engine.drawPieces(figures, moving, fade);
+      if (redrawIcons || animation) {
+        drawOverhead(view.project, still, moving, fade);
+        redrawIcons = false;
+      }
     }
 
     function drawOpponent(now, time) {
@@ -1075,6 +1178,7 @@ const DreadRender = (() => {
     }
     requestAnimationFrame(frame);
     return {
+      get overhead() { return overheadMix >= .5; },
       tune(key, value) {
         settings[key] = value;
         if (key === 'pixels') lastWidth = undefined;
